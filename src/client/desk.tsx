@@ -1,0 +1,100 @@
+"use client";
+import { useMemo, useRef, useState } from "react";
+import { guessColumns, FIELDS, NEEDED, readBook, STATES } from "@/engine/book";
+import { LINES } from "@/engine/forecast";
+import { guessRates, RATE_FIELDS, RATE_NEEDED, readRates, type Scale } from "@/engine/ratesheet";
+import { readText, readXlsx } from "@/engine/table";
+import { CHOICES, type Choice, OUTCOMES, type SetupRow } from "@/product/types";
+import { many } from "@/product/words";
+import { Field, Form } from "./form";
+import { send } from "./send";
+
+const hundred = (s: string) => `${/^[(\-\u2212]/.test(s) ? "\u2212" : ""}${Number((Number(s.replace(/[^\d.]/g, "")) * 100).toPrecision(10))}`;
+const again = () => window.location.reload();
+export const StatePick = ({ value, name = "state", label = "State", onChange }: { value: string; name?: string; label?: string; onChange?: (s: string) => void }) => <p data-part="field"><label htmlFor={`pick-${name}`}>{label}</label><select id={`pick-${name}`} name={name} defaultValue={value} onChange={(e) => onChange?.(e.target.value)}>{Object.entries(STATES).map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></p>;
+export const LinePick = ({ id, value = "home" }: { id: string; value?: string }) => <p data-part="field"><label htmlFor={id}>Line</label><select id={id} name="line" defaultValue={value in LINES ? value : ""}>{!(value in LINES) && <option value="">Choose</option>}{Object.entries(LINES).map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></p>;
+
+type Done = { read?: number; added?: number; changed?: number; closed?: number; unlinked?: number; badCount?: number; bad?: { row: number; why: string }[]; filings?: number; fresh?: number; look?: number; skipped?: number; odd?: number; told?: number; report?: { id: string } };
+/** Opens a spreadsheet in the browser, lets a person say which column is which, and shows what we would read before anything is saved. */
+export function SheetForm({ kind, state: home, sample }: { kind: "book" | "rates"; state: string; sample?: string }) {
+  const [name, setName] = useState(""), [rows, setRows] = useState<string[][]>([]), [cols, setCols] = useState<Record<string, number | undefined>>({}), [state, setState] = useState(home), [scale, setScale] = useState<Scale>(), [say, setSay] = useState(""), [busy, setBusy] = useState(false), [done, setDone] = useState<Done | null>(null), box = useRef<HTMLDivElement>(null);
+  const fields = (kind === "book" ? FIELDS : RATE_FIELDS) as Record<string, string>, needed = (kind === "book" ? NEEDED : RATE_NEEDED) as string[], missing = needed.filter((f) => cols[f] === undefined);
+  const look = useMemo(() => { if (!rows.length || missing.length) return null; if (kind === "book") { const b = readBook(rows, cols, state); return { good: b.good.length, bad: b.bad as { row: number; why: string }[], first: b.good.slice(0, 4).map((p) => [p.client, p.number, p.carrier, LINES[p.line as keyof typeof LINES], p.renews, `$${p.premium.toLocaleString("en-US")}`]), ask: null, wait: 0 }; } const b = readRates(rows, cols, scale); return { good: b.filings.length, bad: b.bad, first: b.filings.slice(0, 4).map((f) => [f.company, LINES[f.line as keyof typeof LINES] ?? "Line not clear", f.renew ?? "No date", f.pct === null ? "No figure" : `${f.pct}%`]), ask: b.ask, wait: b.filings.filter((f) => f.pct === null || !f.renew || f.line === "other").length }; }, [rows, cols, state, kind, scale, missing.length]);
+  const take = (file: string, all: string[][]) => { const top = all.findIndex((r) => r.filter((c) => c.trim()).length >= 3), got = top > 0 ? all.slice(top) : all; if (got.length < 2) throw new Error("We found no rows in that file."); setName(file); setRows(got); setScale(undefined); setCols(kind === "book" ? guessColumns(got[0]!) : guessRates(got[0]!)); setTimeout(() => box.current?.focus(), 0); };
+  const open = async (file?: File) => { setSay(""); setDone(null); setRows([]); if (!file) return; try { if (file.size > 20e6) throw new Error("That file is over 20 MB."); if (/\.xls$/i.test(file.name)) throw new Error("That is an old Excel file. Save it as .xlsx or CSV first."); const bytes = new Uint8Array(await file.arrayBuffer()); take(file.name, bytes[0] === 0x50 && bytes[1] === 0x4b ? (readXlsx(bytes).find((s) => s.rows.length > 1)?.rows ?? []) : readText(new TextDecoder().decode(bytes))); } catch (e) { setSay((e as Error).message); } };
+  const save = async () => { setBusy(true); setSay(""); try { const out = await send<Done>(kind === "book" ? "/api/book" : "/api/lists/sheet", { name, rows, columns: cols, state, ...(look?.ask ? { scale } : {}) }); setDone(out); setRows([]); setTimeout(() => box.current?.focus(), 0); } catch (e) { setSay((e as Error).message); } setBusy(false); };
+  return <div className="sheet">
+    <p data-part="field"><label htmlFor={`f-${kind}`}>{kind === "book" ? "Your renewal list, as CSV or Excel" : "A spreadsheet of rate changes, as CSV or Excel"}</label><input id={`f-${kind}`} type="file" accept=".csv,.txt,.xlsx,text/csv" onChange={(e) => open(e.target.files?.[0])} /></p>
+    {sample && <p><button type="button" className="plain" onClick={async () => { setSay(""); setDone(null); try { const r = await fetch(`/api/samples/${sample}`); if (!r.ok) throw new Error("The sample can't be opened just now."); take(sample, readText(await r.text())); } catch (e) { setSay((e as Error).message); } }}>Try it with our made-up list</button> <a href={`/api/samples/${sample}`} download>Download the made-up list</a></p>}
+    <p role="alert">{say}</p>
+    <div ref={box} tabIndex={-1} className="found">
+      {rows.length > 0 && <>
+        <h3>Check the columns of {name}</h3>
+        <div className="three">{Object.entries(fields).filter(([f]) => f !== "state" || kind === "book").map(([f, label]) => <p data-part="field" key={f}><label htmlFor={`c-${f}`}>{label}{needed.includes(f) ? "" : " (if you have it)"}</label><select id={`c-${f}`} value={cols[f] ?? ""} onChange={(e) => setCols({ ...cols, [f]: e.target.value === "" ? undefined : +e.target.value })}><option value="">{needed.includes(f) ? "Choose a column" : "Not in this list"}</option>{rows[0]!.map((h, i) => <option key={i} value={i}>{h.trim() || `Column ${i + 1}`}</option>)}</select></p>)}
+          {(kind === "rates" || cols.state === undefined) && <StatePick value={state} name={`${kind}-state`} label={kind === "book" ? "State for all of them" : "State"} onChange={setState} />}</div>
+        {look && <><p role="status"><b>{look.good ? `We can read ${many(look.good, "row")}.` : "We can't read any row with these columns."}</b> {look.wait > 0 && `${many(look.wait, "row")} will wait for you to fill in what is missing.`} {look.bad.length > 0 && `${many(look.bad.length, "row")} can't be used.`}</p>
+          {look.ask && <fieldset><legend>Every change in this list is between -1 and 1. What does {look.ask} mean?</legend><label className="tick"><input type="radio" name="scale" checked={scale === "part"} onChange={() => setScale("part")} />{hundred(look.ask)}%, a part of one</label><label className="tick"><input type="radio" name="scale" checked={scale === "percent"} onChange={() => setScale("percent")} />{look.ask}%, already in percent</label></fieldset>}
+          {look.first.length > 0 && <div className="wide" tabIndex={0} role="region" aria-label="The first rows as we read them"><table><tbody>{look.first.map((r, i) => <tr key={i}>{r.map((c, n) => <td key={n}>{c}</td>)}</tr>)}</tbody></table></div>}
+          {look.bad.length > 0 && <details><summary>Rows we can&apos;t use</summary><ul>{look.bad.slice(0, 50).map((b) => <li key={b.row}>Row {b.row}: {b.why}</li>)}</ul></details>}</>}
+        <p className="go"><button type="button" disabled={busy || !look?.good || (!!look.ask && !scale)} onClick={save}>{busy ? "Saving" : `Save ${look?.good ? many(look.good, "row") : "rows"}`}</button></p></>}
+      {done && kind === "book" && <div className="note" role="status"><p><b>{many(done.read!, "renewal")} read: {done.added} new, {done.changed} updated.</b> {done.closed ? `${many(done.closed, "older renewal")} closed as stayed, with the new premium.` : ""} {done.badCount ? `${many(done.badCount, "row")} left out.` : ""}</p><p className="go">{done.unlinked ? <a className="button" href="/app/carriers">Match {many(done.unlinked, "carrier")} to the state&apos;s list</a> : <a className="button" href="/app">See the renewals</a>}</p></div>}
+      {done && kind === "rates" && <ListDone out={done} />}
+    </div>
+  </div>;
+}
+function ListDone({ out }: { out: Done }) { return <div className="note" role="status"><p><b>{many(out.filings!, "filing")} read, {out.fresh} of them new.</b> {out.skipped ? `${many(out.skipped, "filing")} for other lines left out.` : ""} {out.look ? `${many(out.look, "filing")} ${out.look === 1 ? "needs" : "need"} a person to read ${out.look === 1 ? "it" : "them"}.` : ""} {out.odd ? `${many(out.odd, "row")} could not be read.` : ""} {out.told ? `${many(out.told, "person", "people")} told by email.` : ""}</p><p className="go"><a className="button" href={`/app/lists/${out.report!.id}`}>Open this list</a><a href="/app">See the renewals</a></p></div>; }
+export function PdfForm() {
+  const [out, setOut] = useState<Done | null>(null);
+  return <><Form button="Read this list" action={async (_, f) => { setOut(null); const file = new FormData(f).get("file"); if (!(file instanceof File) || !file.size) throw new Error("Choose a file first."); if (file.size > 20e6) throw new Error("That file is over 20 MB."); setOut(await send<Done>("/api/lists", new FormData(f))); f.reset(); }}><Field label="The state's list, as PDF" name="file" type="file" accept=".pdf,application/pdf" hint="Oklahoma's rate change report or Mississippi's monthly bulletin." /></Form>{out && <ListDone out={out} />}</>;
+}
+export function NoticeForm({ state, names }: { state: string; names: string[] }) {
+  const [out, setOut] = useState<Done | null>(null);
+  return <><Form button="Save this notice" action={async (v, f) => { setOut(null); setOut(await send<Done>("/api/lists/notice", v)); f.reset(); }}><div className="three"><Field label="Company named in the notice" name="company" list="companies" autoComplete="off" /><datalist id="companies">{names.map((n) => <option key={n} value={n} />)}</datalist><StatePick value={state} /><LinePick id="n-line" /><Field label="First renewal date" name="renew" type="date" /><Field label="Change, in percent" name="pct" inputMode="decimal" hint="Use a minus sign for a cut." /><Field label="Filing number, if it gives one" name="number" required={false} /></div></Form>{out && <ListDone out={out} />}</>;
+}
+export function FixForm({ id, line, pct, renew }: { id: string; line: string; pct: number | null; renew: string | null }) {
+  return <Form className="fix" button="Save" action={async (v) => { await send(`/api/filings/${id}`, v, "PATCH"); again(); }}><LinePick id={`l-${id}`} value={line} /><Field label="Change, in percent" name="pct" inputMode="decimal" defaultValue={pct ?? ""} /><Field label="First renewal date" name="renew" type="date" defaultValue={renew ?? ""} /></Form>;
+}
+type Offer = { name: string; say: string; why: string; count: number };
+/** Which companies in the state's lists are this carrier. */
+export function LinkForm({ id, name, offers, all, on, checked, places, own, choices }: { id: string; name: string; offers: Offer[]; all: Offer[]; on: string[]; checked: boolean; places: string[]; own: string[]; choices: { at: string; say: string }[] }) {
+  const [picked, setPicked] = useState(new Set(on)), [find, setFind] = useState(""), [quotes, setQuotes] = useState(new Set(places)), shown = [...offers, ...all.filter((a) => picked.has(a.name) && !offers.some((o) => o.name === a.name))];
+  const hits = find.trim().length > 1 ? all.filter((a) => !shown.some((s) => s.name === a.name) && a.say.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 8) : [], flip = (set: Set<string>, v: string) => { const n = new Set(set); if (!n.delete(v)) n.add(v); return n; };
+  const tick = (o: Offer) => <label className="tick" key={o.name}><input type="checkbox" checked={picked.has(o.name)} onChange={() => setPicked(flip(picked, o.name))} /><span>{o.say} <small>{many(o.count, "filing")}{o.why === "group" ? ", same filing group" : ""}</small></span></label>;
+  return <Form button={checked ? "Save" : picked.size ? `Yes, ${picked.size === 1 ? "that is" : "those are"} ${name}` : "None of these"} action={async () => { await send(`/api/carriers/${id}`, { legal: [...picked], extra: [...quotes].filter((q) => !own.includes(q)) }, "PUT"); again(); }}>
+    <fieldset><legend>Which companies in the lists write your policies with {name}?</legend>{shown.length ? shown.map(tick) : <p>No company in your lists has a name like this one.</p>}</fieldset>
+    <p data-part="field"><label htmlFor={`s-${id}`}>Look for another company</label><input id={`s-${id}`} type="search" value={find} onChange={(e) => setFind(e.target.value)} autoComplete="off" /></p>{hits.map(tick)}
+    {find.trim().length > 1 && !hits.length && <p>No other company with that in its name.</p>}
+    {choices.length > 0 && <fieldset><legend>Where can you place business with them?</legend><div className="ticks">{choices.map((c) => <label className="tick" key={c.at}><input type="checkbox" disabled={own.includes(c.at)} checked={quotes.has(c.at)} onChange={() => setQuotes(flip(quotes, c.at))} />{c.say}</label>)}</div></fieldset>}
+  </Form>;
+}
+export function AddCarrierForm({ state }: { state: string }) { return <Form button="Add carrier" action={async (v) => { await send("/api/carriers", v); again(); }}><div className="three"><Field label="Carrier's name" name="name" maxLength={120} /><StatePick value={state} /><LinePick id="a-line" /></div></Form>; }
+export function SetupForm({ set, can }: { set: SetupRow; can: boolean }) {
+  return <Form button="Save rules" className={can ? "" : "locked"} action={async (v) => { if (!can) throw new Error("Only an owner can change the rules."); await send("/api/setup", v, "PUT"); return "Saved."; }}><div className="three">
+    <Field label="A rise worth acting on, in percent" name="rise" inputMode="decimal" defaultValue={set.rise} readOnly={!can} hint="Filed averages below this are left alone." />
+    <Field label="Another carrier must have filed this many points less" name="gap" inputMode="decimal" defaultValue={set.gap} readOnly={!can} hint="Then we say re-shop. Otherwise we say call first. A carrier with no change listed counts as 0%." />
+    <Field label="How many days ahead to work" name="ahead" inputMode="numeric" defaultValue={set.ahead} readOnly={!can} />
+    <Field label="Renewals your team can take on in a week" name="per_week" inputMode="numeric" defaultValue={set.per_week} readOnly={!can} hint="The bell marks this many, most money first." />
+    <StatePick value={set.state} label="Your home state" /><Field label="Agency phone for letters" name="phone" type="tel" defaultValue={set.phone} required={false} readOnly={!can} /></div></Form>;
+}
+export function TellerTick({ on: first }: { on: boolean }) { const [on, setOn] = useState(first), [say, setSay] = useState(""); return <p><label className="tick"><input type="checkbox" checked={on} onChange={async (e) => { const next = e.target.checked; setOn(next); setSay(""); try { await send("/api/teller", { on: next }, "PUT"); setSay("Saved."); } catch (x) { setOn(!next); setSay((x as Error).message); } }} />Email me when a new list adds renewals to act on. The message has no client names.</label> <span role="status">{say}</span></p>; }
+
+// One renewal
+export function ChoiceForm({ id, choice, worker, note, members, me }: { id: string; choice: Choice | null; worker: string | null; note: string; members: { id: string; name: string }[]; me: string }) {
+  const [say, setSay] = useState(""), [busy, setBusy] = useState(false), run = async (body: unknown) => { setBusy(true); setSay(""); try { await send(`/api/renewals/${id}`, body, "PATCH"); again(); } catch (e) { setSay((e as Error).message); setBusy(false); } };
+  return <><div className="choices" role="group" aria-label="What will you do?">{(Object.keys(CHOICES) as Choice[]).map((c) => <button key={c} type="button" className={choice === c ? "" : "second"} aria-pressed={choice === c} disabled={busy} onClick={() => run({ choice: choice === c ? null : c })}>{CHOICES[c]}</button>)}</div><p role="alert">{say}</p>
+    <div className="two"><p data-part="field"><label htmlFor="worker">Who has it</label><select id="worker" value={worker ?? ""} disabled={busy} onChange={(e) => run({ worker: e.target.value || null })}><option value="">Nobody yet</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}{m.id === me ? " (you)" : ""}</option>)}</select></p>
+      <Form button="Save note" action={async (v) => { await send(`/api/renewals/${id}`, { note: v.note }, "PATCH"); return "Saved."; }}><p data-part="field"><label htmlFor="note">Note</label><textarea id="note" name="note" rows={3} maxLength={1000} defaultValue={note} /></p></Form></div></>;
+}
+export function Skip({ id, filing, on, label }: { id: string; filing: string; on: boolean; label: string }) { const [say, setSay] = useState(""); return <span data-part="do"><button type="button" aria-label={`${on ? "Not this policy's program" : "Put it back"}, ${label}`} onClick={async () => { try { await send(`/api/renewals/${id}`, { skip: { filing, on } }, "PATCH"); again(); } catch (e) { setSay((e as Error).message); } }}>{on ? "Not this policy's program" : "Put it back"}</button><span role="alert">{say}</span></span>; }
+export function EndForm({ id, carriers }: { id: string; carriers: string[] }) {
+  const [how, setHow] = useState("kept");
+  return <Form button="Close this renewal" action={async (v) => { await send(`/api/renewals/${id}/end`, { outcome: how, premium: v.premium ?? "", to: v.to ?? "" }, "PUT"); again(); }}><fieldset><legend>How did it end?</legend>{Object.entries(OUTCOMES).map(([k, n]) => <label className="tick" key={k}><input type="radio" name="how" checked={how === k} onChange={() => setHow(k)} />{n}</label>)}</fieldset>
+    <div className="two">{how === "moved" && <><Field label="Which carrier?" name="to" list="mine" autoComplete="off" /><datalist id="mine">{carriers.map((c) => <option key={c} value={c} />)}</datalist></>}{how !== "left" && <Field label="New premium, if you know it" name="premium" inputMode="decimal" required={false} />}</div></Form>;
+}
+export function LetterForm({ id, first, email, client }: { id: string; first: string; email: string; client: string }) {
+  const [text, setText] = useState(first), [say, setSay] = useState(""), [busy, setBusy] = useState(false);
+  const save = async () => { setBusy(true); setSay(""); try { const r = await fetch(`/api/renewals/${id}/letter`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }); if (!r.ok) throw new Error((await r.json()).error ?? "The letter could not be made."); const a = document.createElement("a"), url = URL.createObjectURL(await r.blob()); a.href = url; a.download = `Letter to ${client}.pdf`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000); setSay("Saved as PDF."); } catch (e) { setSay((e as Error).message); } setBusy(false); };
+  return <><p data-part="field" className="letter"><label htmlFor="letter">Letter to {client}</label><textarea id="letter" rows={18} maxLength={6000} value={text} onChange={(e) => setText(e.target.value)} /><small>Read it before it goes out. Nothing is sent from here.</small></p>
+    <p className="go"><button type="button" disabled={busy} onClick={save}>Save as PDF</button><button type="button" className="second" onClick={async () => { try { await navigator.clipboard.writeText(text); setSay("Copied."); } catch { setSay("Select the text and copy it."); } }}>Copy the text</button>{/@/.test(email) && <a href={`mailto:${email}?subject=${encodeURIComponent("Your insurance renewal")}&body=${encodeURIComponent(text)}`}>Open in my email</a>}<span role="status">{say}</span></p></>;
+}
+
