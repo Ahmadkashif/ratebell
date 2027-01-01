@@ -20,6 +20,7 @@ Port 5233, tests 5333.
 7. Open one. See the filing, the range and what your other carriers filed. Choose what to do and who does it.
 8. Change the letter, then save it as PDF or open it in your own email.
 9. Close the renewal by hand, or by adding next month's list. Compare the filed average with what the client paid.
+10. Open a closed renewal again when that was wrong. The history keeps how it had ended, with the new premium and the carrier. Only an owner can delete a renewal that was closed, or a rate list it was judged on.
 
 ## Acceptance criteria
 1. A stranger opens a filled, marked sample from the home page in one click, and every screen has something in it.
@@ -33,6 +34,7 @@ Port 5233, tests 5333.
 9. No workspace can read or change another's data. Emails leave out client names.
 10. Plan limits hold, and without Stripe keys nothing pretends to take money.
 11. Every page passes automated WCAG 2.1 AA checks and fits a screen 360 pixels wide.
+12. Once a renewal was closed, only an owner can delete it or the lists it was judged on, and taking the end back loses nothing.
 
 ## Not in version one
 - Quotes, or a link to a rater. Ratebell says which clients to quote.

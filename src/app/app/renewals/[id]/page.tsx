@@ -5,6 +5,7 @@ import { ChoiceForm, EndForm, LetterForm, Skip } from "@/client/desk";
 import { pct, rangeWords } from "@/engine/forecast";
 import { stateName } from "@/engine/ratesheet";
 import { carriers, filingsIn, getRenewal, letterOf, members, reports, setupOf } from "@/product/desk";
+import { askOwner, canDelete } from "@/product/finished";
 import { type Filed, OUTCOMES, type Renewal } from "@/product/types";
 import { LineIcon, lineName, Say, stake, when } from "@/product/view";
 import { calm, dollars, longDay, many, shortDay, span } from "@/product/words";
@@ -26,5 +27,5 @@ export default async function Page({ params }: PageProps<"/app/renewals/[id]">) 
     {p.outcome ? <section className="closed" aria-labelledby="e"><h2 id="e">{p.outcome === "moved" ? `Moved to ${p.moved_to}` : OUTCOMES[p.outcome]}</h2><p>{p.final_premium ? `The new premium is ${dollars(p.final_premium)}, ${p.final_premium >= p.premium ? "up" : "down"} from ${dollars(p.premium)}.` : "No new premium noted."} {p.by_list ? "We read this from your next renewal list." : ""} {p.note && `Note: ${p.note}`}</p><Do path={`/api/renewals/${id}/end`} method="PUT" body={{ outcome: null }}>Open it again</Do></section>
       : <section aria-labelledby="d"><h2 id="d">What will you do?</h2><ChoiceForm id={id} choice={p.choice} worker={p.worker_id} note={p.note} members={team} me={ws.userId} />
         <div className="folds"><details className="fold"><summary>Write to {p.client}</summary><div><LetterForm id={id} client={p.client} email={p.contact} first={letterOf(r, { agency: ws.name, phone: setupOf(ws).phone, person: ws.userName })} /></div></details><details className="fold" open={r.box === "ended"}><summary>Close this renewal</summary><div><EndForm id={id} carriers={carriers(ws).map((c) => c.name)} /></div></details></div></section>}
-    <p className="gone">Added {shortDay(p.created_at)}. <Do path={`/api/renewals/${id}`} method="DELETE" confirm={`Delete this renewal of ${p.client}?`} then="/app">Delete this renewal</Do></p></>;
+    <p className="gone">Added {shortDay(p.created_at)}. {canDelete(ws, p.finished_at) ? <Do path={`/api/renewals/${id}`} method="DELETE" confirm={`Delete this renewal of ${p.client}?${p.outcome ? " How it ended goes with it, and Results no longer counts it." : p.finished_at ? " It was closed before." : ""} This can't be undone.`} then="/app">Delete this renewal</Do> : <>This renewal was closed, so it stays. {askOwner(ws)}</>}</p></>;
 }

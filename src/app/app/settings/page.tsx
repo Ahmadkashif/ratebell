@@ -48,7 +48,7 @@ export default async function Page() {
       <Zone ws={ws} />
 
       <section aria-labelledby="people">
-        <h2 id="people">People</h2><p>Everyone can add lists and work on renewals. Only owners change the rules, the plan and who is here.</p><TellerTick on={isTold(ws)} />
+        <h2 id="people">People</h2><p>Everyone can add lists and work on renewals. Only owners change the rules, the plan and who is here, and delete renewals that were closed.</p><TellerTick on={isTold(ws)} />
         <ul className="plainrows">{people.map((p) => (
           <li key={p.id}>
             <span>{p.name} ({p.email}), {p.role}</span>
