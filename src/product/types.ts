@@ -16,6 +16,7 @@ export type Outcome = "kept" | "moved" | "left";
 export type PolicyRow = {
   id: string; carrier_id: string; client: string; number: string; line: LineOf; state: string; renews: string; premium: number; term: number; contact: string; handler: string;
   skip: string; choice: Choice | null; worker_id: string | null; outcome: Outcome | null; final_premium: number | null; moved_to: string; by_list: number; note: string; created_at: string;
+  /** When somebody last said how it ended. It stays when the end is taken back. */ finished_at: string | null;
 };
 /** A filing with the id that a person can point at. */
 export type Filed = Filing & { id: string; /** The list it came with. */ report: string; look: string };
@@ -31,6 +32,7 @@ export type Renewal = {
   /** Days from today to the renewal. */ days: number; box: Box;
   /** One of this week's, up to what the agency says it can do. */ week: boolean;
   /** The last day the lists for this state and line go up to. */ covered: string | null;
+  /** For a renewal that was closed: the lists it was judged on. */ lists: string[];
 };
 export const BOXES: Record<Box, string> = { todo: "To act on", working: "Being worked on", ended: "How did it end?", later: "Further ahead", quiet: "Nothing to do", done: "Finished" };
 export const ADVICE: Record<Advice, string> = { shop: "Re-shop", call: "Call first", check: "Check the filing", leave: "Leave it", unknown: "Can't tell yet" };

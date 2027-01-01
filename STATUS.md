@@ -1,6 +1,6 @@
 # Status of Ratebell, 2026-12-31
 
-115 unit and API tests and 22 browser tests pass. The browser tests walk the full journey at laptop and phone size (360 pixels) on a production build. All of it ran from a clean copy. There a backup was made and restored, and the Docker image was built, started and opened a sample.
+121 unit and API tests and 22 browser tests pass. The browser tests walk the full journey at laptop and phone size (360 pixels) on a production build. All of it ran from a clean copy. There a backup was made and restored, and the Docker image was built, started and opened a sample.
 
 | # | Criterion | State | Proof |
 |---|---|---|---|
@@ -19,6 +19,7 @@
 | 9 | Workspaces are kept apart, and emails name no client | passed | `isolation.test.ts`, every address with an id and every method. `renewals.test.ts` |
 | 10 | Plan limits, no pretend payments | passed | `plans.test.ts` |
 | 11 | WCAG 2.1 AA checks, 360 pixels | passed | axe on every page in `journey.spec.ts` |
+| 12 | A closed renewal, and the lists it was judged on, are deleted by an owner only, and taking the end back loses nothing | passed | `finished.test.ts`, which also upgrades an older database. `journey.spec.ts`, "a colleague joins and works" |
 
 ## What the owner needs to do, most important first
 1. **Ask agencies whether they would pay for this warning.** We found no proof that they do. Products that re-quote renewals by themselves are the main rival.

@@ -51,6 +51,7 @@ Copy `.env.example` to `.env`. Everything is optional on your own computer. In p
 - `src/server/` is the account and workspace code.
 - A change touches a renewal when it starts after the last renewal and on or before the next one.
 - Several filings that may apply give a range. A person can leave out the one that is for another program.
+- Once a renewal was closed, only an owner can delete it or a rate list it was judged on. Taking the end back leaves the old end, premium and carrier in the history.
 
 ## Measured against the simple way
 

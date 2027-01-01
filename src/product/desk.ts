@@ -10,13 +10,18 @@ import { Oops } from "../server/errors.ts";
 import { deleteFile, saveFile } from "../server/files.ts";
 import { assertRoom } from "../server/plans.ts";
 import type { Scoped } from "../server/scoped.ts";
+import type { Workspace } from "../server/workspace.ts";
 import { today } from "../server/zone.ts";
+import { assertCanDelete } from "./finished.ts";
 import { pdfWords } from "./readlist.ts";
 import type { Book, Box, CarrierRow, ChangeSetup, End, Filed, FilingRow, FixFiling, LinkCarrier, NewCarrier, Notice, PolicyRow, RateSheet, Renewal, ReportRow, SetupRow, Work } from "./types.ts";
+import { OUTCOMES } from "./types.ts";
 import { addDays, calm, daysFrom, longDay, many } from "./words.ts";
 
 export type Read = { id: string; data: Scoped };
 export type Desk = Read & { userId: string | null; userName: string; record: (action: string, subject?: string | null, before?: unknown, after?: unknown) => void };
+/** For what only an owner can do. */
+export type Keeper = Desk & Pick<Workspace, "role">;
 const ALL = 100_000, list = (s: string) => JSON.parse(s) as string[], place = (state: string, line: string) => `${state}/${line}`;
 
 export function setupOf(ws: Read): SetupRow { return ws.data.list<SetupRow>("setup")[0] ?? ws.data.insert<SetupRow>("setup", {}); }
@@ -81,7 +86,9 @@ export async function addNotice(ws: Desk, g: Notice) {
   const out = putList(ws, { state: g.state, kind: "typed", name, from: null, to: null, lines: [], fileId: null, odd: [] }, [{ company: g.company, also: [], number: g.number || `Notice ${g.renew}`, line: g.line, fresh: g.renew, renew: g.renew, pct: g.pct, note: g.note }]);
   return { ...out, told: await tell(ws, before, name) };
 }
-export function removeReport(ws: Desk, id: string) { const r = ws.data.remove<ReportRow>("report", id, "That list"); if (r.file_id) try { deleteFile(ws.id, r.file_id); } catch { /* deleted on the Files page */ } ws.record("list.deleted", r.name); }
+/** How many closed renewals were judged on each list. Without the list, nobody can see why. */
+export const judgedOn = (rows: Renewal[]): Map<string, number> => { const n = new Map<string, number>(); for (const r of rows) for (const l of r.lists) n.set(l, (n.get(l) ?? 0) + 1); return n; };
+export function removeReport(ws: Keeper, id: string) { getReport(ws, id); const n = judgedOn(board(ws)).get(id); assertCanDelete(ws, n ? "yes" : null, `${many(n ?? 0, "closed renewal was", "closed renewals were")} judged on this list.`); const r = ws.data.remove<ReportRow>("report", id, "That list"); if (r.file_id) try { deleteFile(ws.id, r.file_id); } catch { /* deleted on the Files page */ } ws.record("list.deleted", r.name); }
 export function fixFiling(ws: Desk, id: string, g: FixFiling): FilingRow {
   const old = ws.data.get<FilingRow>("filing", id, "That filing"), say = (f: FilingRow) => `${f.line in LINES ? LINES[f.line as keyof typeof LINES] : "Line not clear"}, ${f.pct ?? "no"}%, renewals from ${f.renew ?? "no date"}`;
   if ("off" in g) { const f = ws.data.update<FilingRow>("filing", id, { off: g.off }); ws.record(g.off ? "filing.off" : "filing.on", `${calm(f.company)}, ${f.number}`); return f; }
@@ -136,16 +143,21 @@ function boxOf(p: PolicyRow, f: Forecast, days: number, ahead: number): Box {
 }
 /** Every renewal with what the filed changes mean for it. The one place where the engine meets the agency's data. */
 export function board(ws: Read, day = today(ws)): Renewal[] {
-  const set = setupOf(ws), rule = { rise: set.rise, gap: set.gap }, cs = linked(ws), byId = new Map(cs.map((c) => [c.id, c])), at = new Map<string, Filed[]>(), wait = new Map<string, Filed[]>(), known = new Set<string>(), to = new Map<string, string>();
-  for (const r of ws.data.list<FilingRow>("filing", { limit: ALL })) { known.add(place(r.state, r.line)); if (r.off || (r.line === "other" && !r.look)) continue; const f = asFiled(r), into = r.look ? wait : at; for (const n of new Set([f.company, ...f.also].map(key))) { const k = `${place(r.state, r.line)}/${n}`; into.set(k, [...(into.get(k) ?? []), f]); } }
-  for (const r of reports(ws)) for (const l of list(r.lines)) { const k = place(r.state, l); known.add(k); if (r.to_day && r.to_day > (to.get(k) ?? "")) to.set(k, r.to_day); }
+  const set = setupOf(ws), rule = { rise: set.rise, gap: set.gap }, cs = linked(ws), byId = new Map(cs.map((c) => [c.id, c])), at = new Map<string, Filed[]>(), wait = new Map<string, Filed[]>(), born = new Map<string, string>(), lists = reports(ws), known = new Set<string>(), to = new Map<string, string>();
+  for (const r of ws.data.list<FilingRow>("filing", { limit: ALL })) { known.add(place(r.state, r.line)); born.set(r.id, r.created_at); if (r.off || (r.line === "other" && !r.look)) continue; const f = asFiled(r), into = r.look ? wait : at; for (const n of new Set([f.company, ...f.also].map(key))) { const k = `${place(r.state, r.line)}/${n}`; into.set(k, [...(into.get(k) ?? []), f]); } }
+  for (const r of lists) for (const l of list(r.lines)) { const k = place(r.state, l); known.add(k); if (r.to_day && r.to_day > (to.get(k) ?? "")) to.set(k, r.to_day); }
   const memo = new Map<string, Filed[]>(), filed = (c: Linked, where: string, from = at) => { const k = `${c.id}|${where}|${from === at}`; let got = memo.get(k); if (!got) { got = [...new Map(c.names.flatMap((n) => from.get(`${where}/${key(n)}`) ?? []).map((f) => [f.id, f])).values()]; memo.set(k, got); } return got; };
   // A filing that waits for a person may be about this line, or the list may not say which line it is about.
   const waits = (c: Linked, state: string, where: string) => [...filed(c, where, wait), ...filed(c, place(state, "other"), wait)];
+  // What a closed renewal was judged on: the filings that touched it or a rival of it, and the list that said how far it runs. Later ones played no part.
+  const basis = (p: PolicyRow, own: Filed[], others: { filings: Filed[]; waiting: Filed[] }[]): string[] => {
+    const then = (at: string) => at <= p.finished_at!, old = (x: Filed[]) => x.filter((f) => then(born.get(f.id)!)).map((f) => f.report), by = [...old(own), ...others.flatMap((o) => [...old(touching(o.filings.map((f) => ({ ...f, fresh: f.fresh ?? f.renew })), p.renews, p.term, "fresh")), ...old(mayTouch(o.waiting, p.renews, p.term, "fresh"))])];
+    const far = lists.filter((l) => l.to_day && l.state === p.state && then(l.created_at) && list(l.lines).includes(p.line)).sort((a, b) => b.to_day!.localeCompare(a.to_day!))[0]; return [...new Set([...by, ...(far ? [far.id] : [])])];
+  };
   const rows = policies(ws).map((p): Renewal => {
     const c = byId.get(p.carrier_id)!, where = place(p.state, p.line), skip = new Set(list(p.skip)), mine = filed(c, where), dim = waits(c, p.state, where), others = cs.filter((o) => o.id !== c.id && o.checked_by && o.places.includes(where)).map((o) => ({ name: o.name, filings: filed(o, where), waiting: waits(o, p.state, where) }));
     const covered = to.get(where) ?? null, on = (x: Filed) => !skip.has(x.id), f = forecast(p, c.checked_by ? mine.filter(on) : null, others, covered, { rule, waiting: dim.filter(on), hasList: known.has(where) || dim.length > 0 }), days = daysFrom(day, p.renews), touch = touching(mine, p.renews, p.term), may = mayTouch(dim, p.renews, p.term);
-    return { p, carrier: c.name, f, own: touch.filter(on), waiting: may.filter(on), skipped: [...touch, ...may].filter((x) => skip.has(x.id)), days, box: boxOf(p, f, days, set.ahead), week: false, covered };
+    return { p, carrier: c.name, f, own: touch.filter(on), waiting: may.filter(on), skipped: [...touch, ...may].filter((x) => skip.has(x.id)), days, box: boxOf(p, f, days, set.ahead), week: false, covered, lists: p.finished_at && c.checked_by ? basis(p, [...touch, ...may], others) : [] };
   });
   // This week's: the most dollars at stake first, as many as the agency can do. What somebody already took counts too.
   const open = rows.filter((r) => r.box === "todo").sort((a, b) => b.f.dollars.low - a.f.dollars.low || b.f.dollars.high - a.f.dollars.high || a.days - b.days);
@@ -153,6 +165,10 @@ export function board(ws: Read, day = today(ws)): Renewal[] {
 }
 export function getRenewal(ws: Read, id: string): Renewal { ws.data.get("policy", id, "That renewal"); return board(ws).find((r) => r.p.id === id)!; }
 
+const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });
+const plain = (p: Pick<PolicyRow, "client" | "line" | "state" | "premium" | "term">) => `${p.client}, ${p.line}, ${p.state}, ${money(p.premium)} for ${many(p.term, "month")}`;
+/** How a renewal ended, in words, so that the history still knows it when somebody takes the end back. */
+export const endOf = (p: PolicyRow) => `${p.outcome === "moved" ? `Moved to ${p.moved_to}` : OUTCOMES[p.outcome!]}, ${p.final_premium ? `new premium ${money(p.final_premium)}` : "no new premium noted"}${p.by_list ? ", read from the next renewal list" : ""}`;
 export async function addBook(ws: Desk, g: Book) {
   const set = setupOf(ws), { good, bad } = readBook(g.rows, g.columns, set.state); if (!good.length) throw new Oops(400, `We could not read any row. ${bad[0] ? `Row ${bad[0].row}: ${bad[0].why}` : ""}`.trim());
   const old = new Map<string, PolicyRow[]>(); for (const p of policies(ws)) old.set(p.number, [...(old.get(p.number) ?? []), p]);
@@ -162,7 +178,7 @@ export async function addBook(ws: Desk, g: Book) {
     for (const p of good) {
       const k = key(p.carrier) || p.carrier.toLowerCase(); let c = cs.get(k); if (!c) { c = ws.data.insert<CarrierRow>("carrier", { name: p.carrier, key: k }); cs.set(k, c); made.push(c.name); }
       const row = { carrier_id: c.id, client: p.client, line: p.line, state: p.state, premium: p.premium, term: p.term, contact: p.contact, handler: p.handler }, same = old.get(p.number)?.find((o) => o.renews === p.renews);
-      if (same) { ws.data.update("policy", same.id, row); changed++; } else { ws.data.insert("policy", { ...row, number: p.number, renews: p.renews }); added++; }
+      if (same) { if (same.finished_at) { const was = plain(same), now = plain({ ...same, ...row }); if (was !== now) ws.record("renewal.changed", `${same.client}, ${same.number}`, was, now); } ws.data.update("policy", same.id, row); changed++; } else { ws.data.insert("policy", { ...row, number: p.number, renews: p.renews }); added++; }
       // The same policy with its next renewal date: it stayed, and this is what it costs now.
       const last = old.get(p.number)?.filter((o) => o.renews < p.renews && !o.outcome).sort((a, b) => b.renews.localeCompare(a.renews))[0];
       if (last && last.carrier_id === c.id && Math.abs(daysFrom(last.renews, p.renews) - p.term * 30.4) < 20) { ws.data.update("policy", last.id, { outcome: "kept", final_premium: p.premium, by_list: true }); closed++; }
@@ -171,7 +187,7 @@ export async function addBook(ws: Desk, g: Book) {
     return { read: good.length, added, changed, closed, carriers: made, unlinked: left, bad: bad.slice(0, 200), badCount: bad.length };
   })();
 }
-export function removePolicy(ws: Desk, id: string) { const p = ws.data.remove<PolicyRow>("policy", id, "That renewal"); ws.record("renewal.deleted", `${p.client}, ${p.number}`); }
+export function removePolicy(ws: Keeper, id: string) { assertCanDelete(ws, ws.data.get<PolicyRow>("policy", id, "That renewal").finished_at, "This renewal was closed."); const p = ws.data.remove<PolicyRow>("policy", id); ws.record("renewal.deleted", `${p.client}, ${p.number}`); }
 
 export const members = (ws: Read) => db().prepare("select u.id, u.name, u.email from member m join user u on u.id = m.userId where m.organizationId = ? order by u.name").all(ws.id) as { id: string; name: string; email: string }[];
 export function work(ws: Desk, id: string, g: Work): PolicyRow {
@@ -184,9 +200,9 @@ export function work(ws: Desk, id: string, g: Work): PolicyRow {
 }
 export function end(ws: Desk, id: string, g: End): PolicyRow {
   const p = ws.data.get<PolicyRow>("policy", id, "That renewal"), who = `${p.client}, ${p.number}`;
-  if (!g.outcome) { ws.record("renewal.unended", who); return ws.data.update<PolicyRow>("policy", id, { outcome: null, final_premium: null, moved_to: "", by_list: false }); }
+  if (!g.outcome) { if (!p.outcome) return p; ws.record("renewal.unended", who, endOf(p)); return ws.data.update<PolicyRow>("policy", id, { outcome: null, final_premium: null, moved_to: "", by_list: false }); }
   if (g.outcome === "moved" && !g.to) throw new Oops(400, "Say which carrier it moved to.");
-  const now = ws.data.update<PolicyRow>("policy", id, { outcome: g.outcome, final_premium: g.premium || null, moved_to: g.outcome === "moved" ? g.to : "", by_list: false }); ws.record(`renewal.${g.outcome}`, who, String(p.premium), g.premium ? String(g.premium) : undefined); return now;
+  const now = ws.data.update<PolicyRow>("policy", id, { outcome: g.outcome, final_premium: g.premium || null, moved_to: g.outcome === "moved" ? g.to : "", by_list: false }); ws.record(`renewal.${g.outcome}`, who, p.outcome ? endOf(p) : `Premium ${money(p.premium)}`, endOf(now)); return now;
 }
 
 /** Tells the people who asked how many renewals a new list added to the work. No client names: email is not private. */
