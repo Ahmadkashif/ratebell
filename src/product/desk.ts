@@ -10,9 +10,10 @@ import { Oops } from "../server/errors.ts";
 import { deleteFile, saveFile } from "../server/files.ts";
 import { assertRoom } from "../server/plans.ts";
 import type { Scoped } from "../server/scoped.ts";
+import { today } from "../server/zone.ts";
 import { pdfWords } from "./readlist.ts";
 import type { Book, Box, CarrierRow, ChangeSetup, End, Filed, FilingRow, FixFiling, LinkCarrier, NewCarrier, Notice, PolicyRow, RateSheet, Renewal, ReportRow, SetupRow, Work } from "./types.ts";
-import { addDays, calm, daysFrom, longDay, many, today } from "./words.ts";
+import { addDays, calm, daysFrom, longDay, many } from "./words.ts";
 
 export type Read = { id: string; data: Scoped };
 export type Desk = Read & { userId: string | null; userName: string; record: (action: string, subject?: string | null, before?: unknown, after?: unknown) => void };
@@ -134,7 +135,7 @@ function boxOf(p: PolicyRow, f: Forecast, days: number, ahead: number): Box {
   if (f.advice === "leave" || f.advice === "unknown") return "quiet"; return days > ahead ? "later" : "todo";
 }
 /** Every renewal with what the filed changes mean for it. The one place where the engine meets the agency's data. */
-export function board(ws: Read, day = today()): Renewal[] {
+export function board(ws: Read, day = today(ws)): Renewal[] {
   const set = setupOf(ws), rule = { rise: set.rise, gap: set.gap }, cs = linked(ws), byId = new Map(cs.map((c) => [c.id, c])), at = new Map<string, Filed[]>(), wait = new Map<string, Filed[]>(), known = new Set<string>(), to = new Map<string, string>();
   for (const r of ws.data.list<FilingRow>("filing", { limit: ALL })) { known.add(place(r.state, r.line)); if (r.off || (r.line === "other" && !r.look)) continue; const f = asFiled(r), into = r.look ? wait : at; for (const n of new Set([f.company, ...f.also].map(key))) { const k = `${place(r.state, r.line)}/${n}`; into.set(k, [...(into.get(k) ?? []), f]); } }
   for (const r of reports(ws)) for (const l of list(r.lines)) { const k = place(r.state, l); known.add(k); if (r.to_day && r.to_day > (to.get(k) ?? "")) to.set(k, r.to_day); }
@@ -155,7 +156,7 @@ export function getRenewal(ws: Read, id: string): Renewal { ws.data.get("policy"
 export async function addBook(ws: Desk, g: Book) {
   const set = setupOf(ws), { good, bad } = readBook(g.rows, g.columns, set.state); if (!good.length) throw new Oops(400, `We could not read any row. ${bad[0] ? `Row ${bad[0].row}: ${bad[0].why}` : ""}`.trim());
   const old = new Map<string, PolicyRow[]>(); for (const p of policies(ws)) old.set(p.number, [...(old.get(p.number) ?? []), p]);
-  const isNew = (p: Policy) => !old.get(p.number)?.some((o) => o.renews === p.renews), cut = addDays(today(), -31); assertRoom(ws.id, "renewals", { adding: good.filter((p) => isNew(p) && p.renews >= cut).length });
+  const isNew = (p: Policy) => !old.get(p.number)?.some((o) => o.renews === p.renews), cut = addDays(today(ws), -31); assertRoom(ws.id, "renewals", { adding: good.filter((p) => isNew(p) && p.renews >= cut).length });
   return db().transaction(() => {
     const cs = new Map(carriers(ws).map((c) => [c.key, c])); let added = 0, changed = 0, closed = 0; const made: string[] = [];
     for (const p of good) {

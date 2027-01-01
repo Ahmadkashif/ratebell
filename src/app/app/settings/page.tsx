@@ -9,6 +9,8 @@ import { env } from "@/server/env";
 import { pageWorkspace } from "@/server/page";
 import { standing, usage } from "@/server/plans";
 import { workspacesOf } from "@/server/workspace";
+import { dayOf } from "@/server/zone";
+import { Zone } from "./zone";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -29,6 +31,7 @@ export default async function Page() {
     <>
       <h1>Settings</h1>
       {rules}
+      <Zone ws={ws} />
       <section aria-labelledby="us"><h2 id="us">What you can add to this sample</h2>{used}</section>
       <section aria-labelledby="data"><h2 id="data">Data</h2><p><a href="/api/workspace/export" download>Download everything in this workspace</a></p></section>
       <section aria-labelledby="own"><h2 id="own">With your own account</h2><ul><li>Invite people and choose who is an owner</li><li>Pick a plan, or stay on the free trial</li><li>Keep your work past 24 hours</li></ul><p><a className="button" href="/sign-up">Create an account</a></p></section>
@@ -41,6 +44,8 @@ export default async function Page() {
       {others.length > 0 && <section aria-labelledby="sw"><h2 id="sw">Your other workspaces</h2><ul>{others.map((w) => <li key={w.id}>{w.name} <Do path="/api/auth/organization/set-active" body={{ organizationId: w.id }} then="/app">Open</Do></li>)}</ul></section>}
 
       {rules}
+
+      <Zone ws={ws} />
 
       <section aria-labelledby="people">
         <h2 id="people">People</h2><p>Everyone can add lists and work on renewals. Only owners change the rules, the plan and who is here.</p><TellerTick on={isTold(ws)} />
@@ -61,7 +66,7 @@ export default async function Page() {
 
       <section aria-labelledby="plan">
         <h2 id="plan">Plan</h2>
-        <p>{s.plan.name}{s.state === "trial" && s.billing && ` until ${s.trialEndsAt.slice(0, 10)}`}{s.state === "ended" && ", ended"}</p>
+        <p>{s.plan.name}{s.state === "trial" && s.billing && ` until ${dayOf(ws, s.trialEndsAt)}`}{s.state === "ended" && ", ended"}</p>
         {used}
         {!s.billing && <p>Payments are not switched on yet. The free trial goes on until they are.</p>}
         {owner && s.billing && (s.state === "paid"

@@ -3,12 +3,13 @@ import { LINES } from "@/engine/forecast";
 import { readText, readXlsx } from "@/engine/table";
 import { sampleFile } from "@/product/seed";
 import { CHOICES, OUTCOMES } from "@/product/types";
-import { addDays, today } from "@/product/words";
+import { addDays } from "@/product/words";
+import { DEFAULT_ZONE } from "@/server/zone";
 import { db } from "@/server/db";
 import { join, lastMail, type Person, signUp, upload } from "./helpers";
 import { mississippi, oklahoma } from "./papers";
 
-const HEAD = ["Client", "Policy", "Carrier", "Line", "Renews", "Premium", "State", "Term"], columns = { client: 0, number: 1, carrier: 2, line: 3, renews: 4, premium: 5, state: 6, term: 7 }, day = (n: number) => addDays(today(), n);
+const HEAD = ["Client", "Policy", "Carrier", "Line", "Renews", "Premium", "State", "Term"], columns = { client: 0, number: 1, carrier: 2, line: 3, renews: 4, premium: 5, state: 6, term: 7 }, day = (n: number) => addDays(new Date().toLocaleDateString("en-CA", { timeZone: DEFAULT_ZONE }), n);
 type Row = { p: { id: string; number: string; choice: string; outcome: string; worker_id: string; final_premium: number; by_list: number }; f: { advice: string; why: string; range: { low: number; high: number }; dollars: { low: number; high: number }; rivals: { name: string; listed: boolean; high: number }[] }; own: { id: string; number: string }[]; skipped: { id: string }[]; box: string; week: boolean; days: number };
 const book = (p: Person, rows: (string | number)[][]) => p.ok("POST", "/api/book", { name: "book.csv", columns, rows: [HEAD, ...rows.map((r) => r.map(String))] });
 const all = async (p: Person) => (await p.ok("GET", "/api/renewals")).renewals as Row[];

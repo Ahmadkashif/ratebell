@@ -4,8 +4,6 @@ export const longDay = (d: string) => noon(d).toLocaleDateString("en-US", { mont
 export const shortDay = (d: string) => noon(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 export const dollars = (n: number) => `${n < 0 ? "\u2212" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 export const span = (a: number, b: number) => (Math.round(a) === Math.round(b) ? dollars(a) : `${dollars(a)} to ${dollars(b)}`);
-/** The day it is for the agency. Both states we read lists from are on Central time, and a day either way changes little here. */
-export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 export const addDays = (d: string, n: number) => new Date(noon(d).getTime() + n * 86_400_000).toISOString().slice(0, 10);
 export const daysFrom = (a: string, b: string) => Math.round((noon(b).getTime() - noon(a).getTime()) / 86_400_000);
 const SMALL = new Set(["of", "the", "and"]), SHORT = new Set(["usaa", "csaa", "lm", "amco", "qbe", "ace", "aig", "us", "usa", "llc", "geico", "mga", "naic"]);

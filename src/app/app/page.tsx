@@ -4,14 +4,15 @@ import { board, linked, members, reports } from "@/product/desk";
 import { stateName } from "@/engine/ratesheet";
 import { ADVICE, BOXES, type Box, type Renewal } from "@/product/types";
 import { lineName, Row } from "@/product/view";
-import { addDays, dollars, longDay, many, shortDay, today } from "@/product/words";
+import { addDays, dollars, longDay, many, shortDay } from "@/product/words";
 import { pageWorkspace } from "@/server/page";
+import { today } from "@/server/zone";
 export const metadata: Metadata = { title: "Renewals" };
 const SHOW = 60, KINDS = ["shop", "call", "check", "leave", "unknown"] as const;
 const byStake = (a: Renewal, b: Renewal) => Number(b.week) - Number(a.week) || b.f.dollars.low - a.f.dollars.low || a.days - b.days;
 export default async function Page({ searchParams }: PageProps<"/app">) {
   const ws = await pageWorkspace(), q = await searchParams, rows = board(ws), names = new Map(members(ws).map((m) => [m.id, m.name])), lists = reports(ws), cs = linked(ws);
-  const box: Box = typeof q.box === "string" && q.box in BOXES ? (q.box as Box) : "todo", week = typeof q.week === "string" && /^(?:\d|1[0-2])$/.test(q.week) ? +q.week : null, all = q.all === "1", day = today();
+  const box: Box = typeof q.box === "string" && q.box in BOXES ? (q.box as Box) : "todo", week = typeof q.week === "string" && /^(?:\d|1[0-2])$/.test(q.week) ? +q.week : null, all = q.all === "1", day = today(ws);
   if (!rows.length) return <Start lists={lists.length > 0} />;
   const open = rows.filter((r) => r.days >= 0 && !r.p.outcome), weeks = Array.from({ length: 13 }, (_, i) => { const mine = open.filter((r) => Math.floor(r.days / 7) === i); return { i, from: addDays(day, i * 7), n: mine.length, by: KINDS.map((k) => mine.filter((r) => r.f.advice === k).length) }; }), top = Math.max(1, ...weeks.map((w) => w.n));
   const mine = rows.filter((r) => (week === null ? r.box === box : r.days >= 0 && Math.floor(r.days / 7) === week && !r.p.outcome)).sort(week === null && box === "todo" ? byStake : box === "done" ? (a, b) => b.days - a.days : (a, b) => a.days - b.days), shown = all ? mine : mine.slice(0, SHOW);
