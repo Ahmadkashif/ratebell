@@ -4,17 +4,17 @@ import { LINES, rangeWords } from "../engine/forecast.ts";
 import { type Cell, writeXlsx } from "../engine/table.ts";
 import { results } from "./desk.ts";
 import { ADVICE, BOXES, CHOICES, OUTCOMES, type Renewal } from "./types.ts";
-import { calm, longDay, today } from "./words.ts";
+import { calm, longDay } from "./words.ts";
 
 function plain(font: PDFFont, text: string): string {
   return [...text.normalize("NFC").replace(/[^\S\n]+/g, " ")].map((c) => { for (const t of [c, c.normalize("NFD").replace(/\p{M}/gu, "")]) { try { font.encodeText(t); if (t) return t; } catch { /* next */ } } return "?"; }).join("");
 }
-export async function letterPdf(text: string, from: { agency: string; phone: string }): Promise<Uint8Array<ArrayBuffer>> {
+export async function letterPdf(text: string, from: { agency: string; phone: string }, day: string): Promise<Uint8Array<ArrayBuffer>> {
   const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.TimesRoman), bold = await pdf.embedFont(StandardFonts.HelveticaBold), W = 612, H = 792, M = 72, ink = rgb(0.09, 0.13, 0.2), size = 11.5;
   pdf.setTitle(`Letter from ${from.agency}`); pdf.setCreator("Ratebell"); pdf.setProducer("Ratebell"); pdf.setLanguage("en-US");
   let page = pdf.addPage([W, H]), y = H - M;
   page.drawText(plain(bold, from.agency).slice(0, 70), { x: M, y, size: 15, font: bold, color: ink }); y -= 17; if (from.phone) { page.drawText(plain(font, from.phone), { x: M, y, size: 10.5, font, color: ink }); y -= 15; }
-  y -= 14; page.drawText(longDay(today()), { x: M, y, size, font, color: ink }); y -= 30;
+  y -= 14; page.drawText(longDay(day), { x: M, y, size, font, color: ink }); y -= 30;
   const put = (l: string) => { if (y < M) { page = pdf.addPage([W, H]); y = H - M; } page.drawText(l, { x: M, y, size, font, color: ink }); y -= 16; };
   for (const part of text.replace(/\r/g, "").split(/\n\s*\n/)) {
     for (const row of part.split("\n")) { let out = ""; for (let w of plain(font, row).trim().split(" ")) { while (font.widthOfTextAtSize(w, size) > W - 2 * M) { let n = w.length; while (font.widthOfTextAtSize(w.slice(0, n), size) > W - 2 * M) n--; if (out) put(out); put(w.slice(0, n)); w = w.slice(n); out = ""; } const next = out ? `${out} ${w}` : w; if (font.widthOfTextAtSize(next, size) > W - 2 * M) { put(out); out = w; } else out = next; } if (out) put(out); }

@@ -2,12 +2,12 @@ import { expect, type Page, test } from "@playwright/test";
 import { STATES } from "../../src/engine/book";
 import { forecast, LINES, pct } from "../../src/engine/forecast";
 import { CHOICES, OUTCOMES } from "../../src/product/types";
-import { addDays, dollars, today } from "../../src/product/words";
+import { addDays, dollars } from "../../src/product/words";
 import { mississippi, oklahoma } from "../api/papers";
 import { checkPage, lastMail, linkIn, newEmail, openMenu, password, signIn, signUp } from "./helpers";
 
 const errorsOn = (page: Page) => { const all: string[] = []; page.on("pageerror", (e) => all.push(e.message)); page.on("console", (m) => { if (m.type() === "error" && !/status of 4\d\d/.test(m.text())) all.push(m.text()); }); return all; };
-const day = (n: number) => addDays(today(), n), file = (name: string, rows: string[]) => ({ name, mimeType: "text/csv", buffer: Buffer.from(rows.join("\n")) });
+const day = (n: number) => addDays(new Date().toLocaleDateString("en-CA"), n), file = (name: string, rows: string[]) => ({ name, mimeType: "text/csv", buffer: Buffer.from(rows.join("\n")) });
 const sample = async (page: Page) => { await page.goto("/"); await page.getByRole("button", { name: "Open the sample agency" }).first().click(); await page.waitForURL("**/app"); };
 const saved = async (page: Page, act: () => Promise<unknown>) => { await Promise.all([page.waitForEvent("load"), act()]); await page.waitForLoadState("networkidle"); };
 const gets = async (page: Page, act: () => Promise<unknown>, ends: RegExp) => { const got = page.waitForEvent("download", { timeout: 30_000 }); await act(); expect((await got).suggestedFilename()).toMatch(ends); };
@@ -102,12 +102,15 @@ test("a colleague joins and works, then reset, rules, export and delete", async 
   test.setTimeout(240_000); const errors = errorsOn(page), email = await signUp(page), guest = newEmail("guest"); await notice(page, "Nine Elms Insurance Company", "20"); await addBook(page, [`Ana Ruiz,A1,Nine Elms Insurance Company,Home,${day(30)},2000`]);
   await openMenu(page); await page.getByRole("link", { name: "Settings" }).click(); await page.getByLabel("Email of the person to invite").fill(guest); await page.getByRole("button", { name: "Invite", exact: true }).click(); await expect(page.getByText(guest)).toBeVisible();
   const other = await browser.newContext(), theirs = await other.newPage(); await theirs.goto(linkIn(lastMail(guest))); await checkPage(theirs); await theirs.getByLabel("Your name").fill("Guest"); await theirs.getByLabel("Password").fill(password); await theirs.getByRole("button", { name: "Create account and join" }).click(); await theirs.waitForURL("**/app");
-  await open(theirs, "Ana Ruiz"); const mine = theirs.getByLabel("Who has it"); await saved(theirs, () => mine.selectOption({ label: "Guest (you)" })); await theirs.goto("/app/settings"); await expect(theirs.getByRole("button", { name: "Delete workspace" })).toHaveCount(0); await other.close();
+  await open(theirs, "Ana Ruiz"); const mine = theirs.getByLabel("Who has it"); await saved(theirs, () => mine.selectOption({ label: "Guest (you)" })); await theirs.goto("/app/settings"); await expect(theirs.getByRole("button", { name: "Delete workspace" })).toHaveCount(0); await expect(theirs.getByText("An owner can change it.")).toBeVisible(); await other.close();
   await page.goto("/app"); await expect(page.locator(".rows")).toContainText("Guest");
   await page.goto("/app/settings"); await page.getByLabel("A rise worth acting on, in percent").fill("25"); await page.getByRole("button", { name: "Save rules" }).click(); await expect(page.getByText("Saved.")).toBeVisible(); await page.goto("/app"); await expect(page.getByRole("heading", { name: "Nothing to act on right now" })).toBeVisible();
   await openMenu(page); await page.getByRole("button", { name: "Sign out" }).click(); await page.waitForURL("**/"); await page.goto("/forgot"); await page.getByLabel("Email").fill(email); await page.getByRole("button", { name: "Send me a link" }).click(); await expect(page.getByText("a link is on its way")).toBeVisible();
   await page.goto(linkIn(lastMail(email))); await page.getByLabel("New password").fill("a brand new password"); await page.getByRole("button", { name: "Save new password" }).click(); await page.waitForURL("**/sign-in?reset=1"); await signIn(page, email, "a brand new password");
-  await page.goto("/app/settings"); await gets(page, () => page.getByRole("link", { name: "Download everything" }).first().click(), /\.zip$/); await page.getByRole("button", { name: "Delete workspace" }).click(); await page.getByRole("button", { name: "Yes, delete workspace" }).click(); await page.waitForURL("**/welcome"); await checkPage(page); expect(errors).toEqual([]);
+  // The zone came from the browser when the workspace was made.
+  await page.goto("/app/settings"); const zone = page.getByRole("combobox", { name: "Time zone" }); await expect(zone).toHaveValue(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
+  await zone.selectOption("America/Los_Angeles"); await page.getByRole("button", { name: "Save time zone" }).click(); await expect(page.getByText("Saved.")).toBeVisible(); await page.reload(); await expect(zone).toHaveValue("America/Los_Angeles");
+  await gets(page, () => page.getByRole("link", { name: "Download everything" }).first().click(), /\.zip$/); await page.getByRole("button", { name: "Delete workspace" }).click(); await page.getByRole("button", { name: "Yes, delete workspace" }).click(); await page.waitForURL("**/welcome"); await checkPage(page); expect(errors).toEqual([]);
 });
 
 test("the street on the home page agrees with the engine", async ({ page }) => {
